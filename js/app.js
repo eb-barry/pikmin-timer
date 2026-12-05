@@ -13,6 +13,7 @@ import {
   clampCooldown,
   clampDimIdle,
   shouldHoldWakeLock,
+  chooseWakeSentinel,
   cooldownDuration,
   nextTimers,
   splitBoard,
@@ -39,6 +40,7 @@ const readout = document.getElementById("reading");
 const workCover = document.getElementById("workCover");
 const dimCover = document.getElementById("dimCover");
 const dimDigits = document.getElementById("dimDigits");
+const stayVideo = document.getElementById("stayAwake");
 const appVersion = document.getElementById("appVersion");
 const settingsBtn = document.getElementById("settingsBtn");
 let readGeneration = 0;
@@ -91,6 +93,25 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("pointerdown", () => {
   unlockAudio(soundUrl(state.settings.soundId));
 }, { once: true });
+stayVideo.muted = true;
+stayVideo.defaultMuted = true;
+stayVideo.playsInline = true;
+stayVideo.setAttribute("playsinline", "");
+stayVideo.setAttribute("webkit-playsinline", "");
+stayVideo.addEventListener("pause", () => {
+  if (stayVideo.dataset.want !== "1" || alarms.playingId()) return;
+  const now = Date.now();
+  if (now - lastStayPlay < 1000) return;
+  lastStayPlay = now;
+  stayVideo.play()?.catch(() => {});
+});
+stayVideo.addEventListener("timeupdate", () => {
+  if (document.visibilityState !== "hidden" || !state.timers.length) return;
+  const now = Date.now();
+  if (now - lastHiddenTick < 900) return;
+  lastHiddenTick = now;
+  tick();
+});
 document.addEventListener("pointerdown", (event) => {
   // Ask for the screen lock before anything else. iOS spends the tap on the
   // first request, and the ringtone unlock has to come after that.
@@ -128,6 +149,7 @@ document.addEventListener("visibilitychange", () => {
   wakeBlocked = false;
   if (document.visibilityState !== "visible") {
     holdWakeLock(false);
+    holdStayVideo();
     return;
   }
   // Coming back is a new look. A mushroom that respawned while we were away stays quiet.
@@ -335,6 +357,7 @@ function tick() {
   alarms.setOrder(playableOrder(now));
   if (state.sheet?.type === "settings") paintPreviewButton();
   holdWakeLock(false);
+  holdStayVideo();
   syncDim(now);
 }
 
@@ -622,8 +645,8 @@ function settingsMarkup() {
   const secondsLocked = settings.cooldownMin === 5;
   const previewLocked = settings.soundId === "mute" || Boolean(alarms.playingId());
   const wakeHint = "wakeLock" in navigator
-    ? "有鬧鐘的時候，這個頁面在前景就保持亮著，手機不會自己睡著。幾分鐘沒點螢幕，會蓋上黑畫面，只留深綠色倒數。"
-    : "有鬧鐘的時候，這個頁面也要保持亮著，但這台瀏覽器可能無法阻止螢幕自己關掉。幾分鐘沒點螢幕，會蓋上黑畫面，只留深綠色倒數。";
+    ? "有鬧鐘的時候，就算蓋上深綠色倒數，手機也不會鎖定，時間到了才響得了。幾分鐘沒點螢幕，會蓋上黑畫面。"
+    : "有鬧鐘的時候，這個頁面會盡量不讓手機鎖定，但這台瀏覽器可能擋不住。幾分鐘沒點螢幕，會蓋上黑畫面，只留深綠色倒數。";
   return `
     <div class="sheet-head"><h2 id="sheetTitle">設定</h2><button type="button" data-action="close">完成</button></div>
     <div class="settings-body">
@@ -841,22 +864,35 @@ function deleteEdit(button) {
 
 let wakeSentinel = null;
 let wakeBlocked = false;
-let wakeInFlight = false;
-let wakeSerial = 0;
+let wakeInFlight = 0;
+let lastStayPlay = 0;
+let lastHiddenTick = 0;
 
 function releaseHeldLock() {
   const current = wakeSentinel;
   wakeSentinel = null;
-  wakeSerial += 1;
   if (current) current.release().catch(() => {});
 }
 
-// iOS only grants a screen lock from a user gesture. A failed request at load
-// used to stick, so the phone slept with alarms on the board. A tap asks again
-// immediately. If the system takes the lock back, ask again right away.
+// iPhone grants a screen lock from the touch, then rejects the click that
+// follows it. The older code threw away the grant, so the dim green clock was
+// still on screen when the phone locked and killed the page.
 function renewWakeLock() {
   wakeBlocked = false;
+  holdStayVideo();
   holdWakeLock(true);
+}
+
+function holdStayVideo() {
+  const want = state.timers.length > 0 && !alarms.playingId();
+  stayVideo.dataset.want = want ? "1" : "0";
+  if (!want) {
+    if (!stayVideo.paused) stayVideo.pause();
+    return;
+  }
+  if (!stayVideo.paused && !stayVideo.ended) return;
+  lastStayPlay = Date.now();
+  stayVideo.play()?.catch(() => {});
 }
 
 async function holdWakeLock(fromGesture) {
@@ -867,30 +903,39 @@ async function holdWakeLock(fromGesture) {
     return;
   }
   if (!navigator.wakeLock || wakeSentinel) return;
-  if (!fromGesture && (wakeBlocked || wakeInFlight)) return;
-  const serial = ++wakeSerial;
-  wakeInFlight = true;
+  if (!fromGesture && (wakeBlocked || wakeInFlight > 0)) return;
+  wakeInFlight += 1;
   try {
-    const sentinel = await navigator.wakeLock.request("screen");
-    if (serial !== wakeSerial || !shouldHoldWakeLock(state.timers.length, document.visibilityState)) {
-      sentinel.release().catch(() => {});
-      return;
+    const arrived = await navigator.wakeLock.request("screen");
+    const decision = chooseWakeSentinel(
+      wakeSentinel,
+      arrived,
+      shouldHoldWakeLock(state.timers.length, document.visibilityState)
+    );
+    if (decision.keep !== wakeSentinel) {
+      wakeSentinel = decision.keep;
+      if (wakeSentinel) {
+        wakeBlocked = false;
+        const kept = wakeSentinel;
+        kept.addEventListener("release", () => {
+          if (wakeSentinel !== kept) return;
+          wakeSentinel = null;
+          holdWakeLock(false);
+        });
+      }
+    } else if (decision.keep) {
+      wakeBlocked = false;
     }
-    wakeSentinel = sentinel;
-    wakeBlocked = false;
-    sentinel.addEventListener("release", () => {
-      if (wakeSentinel !== sentinel) return;
-      wakeSentinel = null;
-      holdWakeLock(false);
-    });
+    for (const extra of decision.release) extra.release().catch(() => {});
   } catch (error) {
-    if (serial === wakeSerial && error?.name === "NotAllowedError") wakeBlocked = true;
+    if (!wakeSentinel && error?.name === "NotAllowedError") wakeBlocked = true;
   } finally {
-    if (serial === wakeSerial) wakeInFlight = false;
+    wakeInFlight -= 1;
   }
 }
 
 holdWakeLock(false);
+holdStayVideo();
 
 function escapeAttr(value) {
   return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");

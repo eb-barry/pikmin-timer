@@ -76,6 +76,23 @@ export function shouldHoldWakeLock(timerCount, visibility) {
   return Number(timerCount) > 0 && visibility === "visible";
 }
 
+// A tap asks twice, once for pointerdown and once for click. iPhone grants the
+// first and rejects the second. The first grant has to stay; releasing it lets
+// the phone lock and kill the page before the alarm can ring.
+export function chooseWakeSentinel(held, arrived, stillWant) {
+  const release = [];
+  if (!stillWant) {
+    if (held) release.push(held);
+    if (arrived && arrived !== held) release.push(arrived);
+    return { keep: null, release };
+  }
+  if (held) {
+    if (arrived && arrived !== held) release.push(arrived);
+    return { keep: held, release };
+  }
+  return { keep: arrived || null, release };
+}
+
 export function clampDimIdle(minutes) {
   const parsed = Number(minutes);
   if (!Number.isFinite(parsed)) return 3;

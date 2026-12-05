@@ -924,6 +924,17 @@ html.dim-chrome body {
   background: #000;
 }
 
+.stay-awake {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  z-index: 91;
+  width: 8px;
+  height: 8px;
+  opacity: 0.05;
+  pointer-events: none;
+}
+
 .dim-cover {
   position: fixed;
   inset: 0;

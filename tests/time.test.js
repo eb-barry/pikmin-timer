@@ -7,6 +7,7 @@ import {
   clampCooldown,
   clampDimIdle,
   shouldHoldWakeLock,
+  chooseWakeSentinel,
   describeDraft,
   draftToRespawn,
   formatClock,
@@ -92,6 +93,20 @@ describe("screen stay awake", () => {
     assert.equal(shouldHoldWakeLock(7, "visible"), true);
     assert.equal(shouldHoldWakeLock(0, "visible"), false);
     assert.equal(shouldHoldWakeLock(2, "hidden"), false);
+  });
+
+  it("keeps the lock a tap already got when the click asks again", () => {
+    const first = { id: "touch" };
+    const second = { id: "click" };
+    const kept = chooseWakeSentinel(first, second, true);
+    assert.equal(kept.keep, first);
+    assert.deepEqual(kept.release, [second]);
+    const only = chooseWakeSentinel(null, first, true);
+    assert.equal(only.keep, first);
+    assert.deepEqual(only.release, []);
+    const dropped = chooseWakeSentinel(first, second, false);
+    assert.equal(dropped.keep, null);
+    assert.deepEqual(dropped.release, [first, second]);
   });
 });
 

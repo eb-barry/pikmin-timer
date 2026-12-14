@@ -21,7 +21,6 @@ self.addEventListener("fetch", (event) => {
     || url.pathname.endsWith(".css")
     || url.pathname.endsWith(".html")
     || url.pathname.endsWith(".mp3")
-    || url.pathname.endsWith(".mp4")
     || url.pathname.endsWith("/");
 
   event.respondWith(networkFirst ? fromNetwork(request) : fromCache(request));

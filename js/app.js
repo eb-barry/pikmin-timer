@@ -40,7 +40,7 @@ const readout = document.getElementById("reading");
 const workCover = document.getElementById("workCover");
 const dimCover = document.getElementById("dimCover");
 const dimDigits = document.getElementById("dimDigits");
-const stayVideo = document.getElementById("stayAwake");
+const dimLock = document.getElementById("dimLock");
 const appVersion = document.getElementById("appVersion");
 const settingsBtn = document.getElementById("settingsBtn");
 let readGeneration = 0;
@@ -93,28 +93,7 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("pointerdown", () => {
   unlockAudio(soundUrl(state.settings.soundId));
 }, { once: true });
-stayVideo.muted = true;
-stayVideo.defaultMuted = true;
-stayVideo.playsInline = true;
-stayVideo.setAttribute("playsinline", "");
-stayVideo.setAttribute("webkit-playsinline", "");
-stayVideo.addEventListener("pause", () => {
-  if (stayVideo.dataset.want !== "1" || alarms.playingId()) return;
-  const now = Date.now();
-  if (now - lastStayPlay < 1000) return;
-  lastStayPlay = now;
-  stayVideo.play()?.catch(() => {});
-});
-stayVideo.addEventListener("timeupdate", () => {
-  if (document.visibilityState !== "hidden" || !state.timers.length) return;
-  const now = Date.now();
-  if (now - lastHiddenTick < 900) return;
-  lastHiddenTick = now;
-  tick();
-});
 document.addEventListener("pointerdown", (event) => {
-  // Ask for the screen lock before anything else. iOS spends the tap on the
-  // first request, and the ringtone unlock has to come after that.
   renewWakeLock();
   if (alarms.needsGesture()) alarms.playFromGesture();
   noteActivity(event);
@@ -146,10 +125,8 @@ document.addEventListener("dragstart", (event) => {
   event.preventDefault();
 });
 document.addEventListener("visibilitychange", () => {
-  wakeBlocked = false;
   if (document.visibilityState !== "visible") {
-    holdWakeLock(false);
-    holdStayVideo();
+    holdWakeLock();
     return;
   }
   // Coming back is a new look. A mushroom that respawned while we were away stays quiet.
@@ -240,6 +217,7 @@ function syncDim(now) {
     setDimChrome(true);
   }
   paintDimDigits();
+  paintDimLock();
 }
 
 // Seen-ahead ids are mushrooms whose respawn was still in the future while this
@@ -356,8 +334,7 @@ function tick() {
   paintEditLive();
   alarms.setOrder(playableOrder(now));
   if (state.sheet?.type === "settings") paintPreviewButton();
-  holdWakeLock(false);
-  holdStayVideo();
+  holdWakeLock();
   syncDim(now);
 }
 
@@ -645,8 +622,8 @@ function settingsMarkup() {
   const secondsLocked = settings.cooldownMin === 5;
   const previewLocked = settings.soundId === "mute" || Boolean(alarms.playingId());
   const wakeHint = "wakeLock" in navigator
-    ? "有鬧鐘的時候，就算蓋上深綠色倒數，手機也不會鎖定，時間到了才響得了。幾分鐘沒點螢幕，會蓋上黑畫面。"
-    : "有鬧鐘的時候，這個頁面會盡量不讓手機鎖定，但這台瀏覽器可能擋不住。幾分鐘沒點螢幕，會蓋上黑畫面，只留深綠色倒數。";
+    ? "有鬧鐘的時候，深綠色倒數會一直亮著，手機不會因為閒置而鎖定。時間到了才響得了。幾分鐘沒點螢幕，會蓋上黑畫面。"
+    : "這台手機沒有螢幕鎖，閒置後仍可能鎖定。幾分鐘沒點螢幕，會蓋上黑畫面，只留深綠色倒數。";
   return `
     <div class="sheet-head"><h2 id="sheetTitle">設定</h2><button type="button" data-action="close">完成</button></div>
     <div class="settings-body">
@@ -863,48 +840,39 @@ function deleteEdit(button) {
 }
 
 let wakeSentinel = null;
-let wakeBlocked = false;
 let wakeInFlight = 0;
-let lastStayPlay = 0;
-let lastHiddenTick = 0;
+
+function paintDimLock() {
+  const want = shouldHoldWakeLock(state.timers.length, document.visibilityState);
+  dimLock.hidden = !(want && !dimCover.hidden && !wakeSentinel && wakeInFlight === 0);
+}
 
 function releaseHeldLock() {
   const current = wakeSentinel;
   wakeSentinel = null;
   if (current) current.release().catch(() => {});
+  paintDimLock();
 }
 
-// iPhone grants a screen lock from the touch, then rejects the click that
-// follows it. The older code threw away the grant, so the dim green clock was
-// still on screen when the phone locked and killed the page.
+// The dim green countdown is the always-on face. Keep asking for the screen
+// lock while an alarm is showing. A refusal used to stick, so the phone's
+// idle timer locked the screen and suspended the page.
 function renewWakeLock() {
-  wakeBlocked = false;
-  holdStayVideo();
-  holdWakeLock(true);
+  holdWakeLock();
 }
 
-function holdStayVideo() {
-  const want = state.timers.length > 0 && !alarms.playingId();
-  stayVideo.dataset.want = want ? "1" : "0";
-  if (!want) {
-    if (!stayVideo.paused) stayVideo.pause();
-    return;
-  }
-  if (!stayVideo.paused && !stayVideo.ended) return;
-  lastStayPlay = Date.now();
-  stayVideo.play()?.catch(() => {});
-}
-
-async function holdWakeLock(fromGesture) {
+async function holdWakeLock() {
   const want = shouldHoldWakeLock(state.timers.length, document.visibilityState);
   if (!want) {
-    wakeBlocked = false;
     releaseHeldLock();
     return;
   }
-  if (!navigator.wakeLock || wakeSentinel) return;
-  if (!fromGesture && (wakeBlocked || wakeInFlight > 0)) return;
+  if (!navigator.wakeLock || wakeSentinel || wakeInFlight > 0) {
+    paintDimLock();
+    return;
+  }
   wakeInFlight += 1;
+  paintDimLock();
   try {
     const arrived = await navigator.wakeLock.request("screen");
     const decision = chooseWakeSentinel(
@@ -915,27 +883,24 @@ async function holdWakeLock(fromGesture) {
     if (decision.keep !== wakeSentinel) {
       wakeSentinel = decision.keep;
       if (wakeSentinel) {
-        wakeBlocked = false;
         const kept = wakeSentinel;
         kept.addEventListener("release", () => {
           if (wakeSentinel !== kept) return;
           wakeSentinel = null;
-          holdWakeLock(false);
+          holdWakeLock();
         });
       }
-    } else if (decision.keep) {
-      wakeBlocked = false;
     }
     for (const extra of decision.release) extra.release().catch(() => {});
-  } catch (error) {
-    if (!wakeSentinel && error?.name === "NotAllowedError") wakeBlocked = true;
+  } catch {
+    // The next second asks again. Leaving the refusal in place let the phone lock.
   } finally {
     wakeInFlight -= 1;
+    paintDimLock();
   }
 }
 
-holdWakeLock(false);
-holdStayVideo();
+holdWakeLock();
 
 function escapeAttr(value) {
   return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");

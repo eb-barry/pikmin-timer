@@ -924,17 +924,6 @@ html.dim-chrome body {
   background: #000;
 }
 
-.stay-awake {
-  position: fixed;
-  right: 0;
-  bottom: 0;
-  z-index: 91;
-  width: 8px;
-  height: 8px;
-  opacity: 0.05;
-  pointer-events: none;
-}
-
 .dim-cover {
   position: fixed;
   inset: 0;
@@ -971,6 +960,25 @@ html.dim-chrome body {
 .dim-digits.is-estimated {
   color: #ff9a3c;
 }
+
+.dim-lock {
+  position: absolute;
+  left: 50%;
+  bottom: 14%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transform: translateX(-50%);
+  color: #16543a;
+  font-size: 15px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.dim-lock[hidden] { display: none; }
 
 @media (min-width: 720px) {
   .sheet { align-items: center; padding: 24px; }

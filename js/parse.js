@@ -132,6 +132,120 @@ function strictRemain(text) {
   return /剩下/.test(body) && /秒/.test(body) && (/分/.test(body) || /小時/.test(body));
 }
 
+function digitSupportsSeconds(seconds, digits) {
+  const needle = String(seconds).padStart(2, "0");
+  return String(digits || "").split(/\n/).some((line) => line.replace(/\D/g, "").includes(needle));
+}
+
+// When one copy keeps 17秒 and another turns it into 37秒, the digit pass is
+// the copy that still has the seconds. A two-digit minute on that same pass
+// is the countdown, even if another copy dropped a digit.
+function supportedSecondsRead(parsed, digits) {
+  const secondSet = new Set(parsed.map((item) => item.value.seconds));
+  if (secondSet.size !== 1) return null;
+  const two = parsed.filter((item) => item.value.minutes >= 10 && item.value.hours === 0);
+  const minutes = new Set(two.map((item) => item.value.minutes));
+  if (minutes.size !== 1) return null;
+  const chosen = two[0].value;
+  const seconds = String(chosen.seconds).padStart(2, "0");
+  const confirmed = String(digits || "").split(/\n/).some((line) => {
+    const compact = line.replace(/\D/g, "");
+    return compact.includes(String(chosen.minutes)) && compact.includes(seconds);
+  });
+  if (!confirmed) return null;
+  return chosen;
+}
+
+function digitStreams(parts, digits, listed) {
+  return [digits, listed, ...(parts || []).map((part) => part?.text)];
+}
+
+// A thin leading 1 is the stroke the line reader drops, so 16分17秒 comes back
+// as 6分17秒. The other copies of that same line still hold the 1. Keep the
+// longer minute when those copies show it in front of the same seconds.
+function longerMinuteWitness(value, streams) {
+  if (!value || value.hours || value.minutes > 9) return [];
+  const ones = String(value.minutes);
+  const seconds = String(value.seconds).padStart(2, "0");
+  const found = new Set();
+  for (const stream of streams) {
+    for (const line of String(stream || "").split(/\n/)) {
+      const compact = line.replace(/\D/g, "");
+      for (let index = 0; index < compact.length - 1; index += 1) {
+        const tens = compact[index];
+        if (tens < "1" || tens > "5" || compact[index + 1] !== ones) continue;
+        // The seconds follow the minute. A daisy can insert a digit, but the
+        // seconds are not searched across the rest of a joined digit string.
+        const nearby = compact.slice(index + 2, index + 6);
+        if (nearby.includes(seconds)) found.add(Number(`${tens}${ones}`));
+      }
+    }
+  }
+  return [...found];
+}
+
+function settleRemaining(value, parts, digits, listed) {
+  if (!value) return null;
+  const longer = longerMinuteWitness(value, digitStreams(parts, digits, listed));
+  if (longer.length === 1) return { hours: 0, minutes: longer[0], seconds: value.seconds };
+  if (longer.length > 1) return null;
+  return value;
+}
+
+// 剩下8分43秒 can lose 分 and 秒, leaving 843. A three-digit run is minutes and
+// seconds only when another read of the same line still shows that minute before 分.
+function minuteFromMarkedDigits(parts, digits, listed) {
+  const note = remainSource([listed, ...(parts || []).map((part) => part?.text)].join("\n"));
+  const marked = note.match(/(?:剩下|下)(\d{1,2})分/);
+  if (!marked) return null;
+  const minuteDigits = marked[1];
+  const hits = new Set();
+  for (const line of String(digits || "").split(/\n/)) {
+    const compact = line.replace(/\D/g, "");
+    if (compact === `${minuteDigits}${compact.slice(minuteDigits.length)}` && compact.length === minuteDigits.length + 2) {
+      const seconds = Number(compact.slice(minuteDigits.length));
+      if (seconds <= 59) hits.add(compact);
+    }
+  }
+  if (hits.size !== 1) return null;
+  const compact = [...hits][0];
+  return {
+    hours: 0,
+    minutes: Number(minuteDigits),
+    seconds: Number(compact.slice(minuteDigits.length))
+  };
+}
+
+function restoredMinute(parsed, parts, digits, listed) {
+  const found = [];
+  const seen = new Set();
+  for (const item of parsed) {
+    const settled = settleRemaining(item.value, parts, digits, listed);
+    if (!settled || settled.minutes === item.value.minutes) continue;
+    const key = remainKey(settled);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(settled);
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
+function preferLongerMinute(parsed) {
+  if (parsed.length < 2) return null;
+  const { hours, seconds } = parsed[0].value;
+  if (parsed.some((item) => item.value.hours !== hours || item.value.seconds !== seconds)) return null;
+  const minutes = [...new Set(parsed.map((item) => item.value.minutes))];
+  if (minutes.length !== 2) return null;
+  const longer = Math.max(minutes[0], minutes[1]);
+  const shorter = Math.min(minutes[0], minutes[1]);
+  if (longer < 10 || shorter > 9 || longer % 10 !== shorter) return null;
+  const shortHasMark = parsed.some((item) => (
+    item.value.minutes === shorter && /剩下/.test(remainSource(item.text))
+  ));
+  if (shortHasMark) return null;
+  return { hours, minutes: longer, seconds };
+}
+
 function agreedRemain(items) {
   if (!items.length) return null;
   const counts = new Map();
@@ -179,15 +293,28 @@ export function chooseRemainingRead(parts, digits = "", listed = "") {
     }
     if (value) parsed.push({ text: source, value, strict: strictRemain(source) });
   }
+  const secondSet = new Set(parsed.map((item) => item.value.seconds));
+  if (secondSet.size > 1) {
+    const supported = parsed.filter((item) => digitSupportsSeconds(item.value.seconds, digits));
+    if (!supported.length) return null;
+    parsed.length = 0;
+    parsed.push(...supported);
+    const kept = supportedSecondsRead(parsed, digits);
+    if (kept) return kept;
+  }
   const strict = parsed.filter((item) => item.strict);
   const fromStrict = agreedRemain(strict);
-  if (fromStrict) return fromStrict;
+  if (fromStrict) return settleRemaining(fromStrict, parts, digits, listed);
   if (strict.length > 1) {
-    const fromAll = agreedRemain(parsed);
-    if (fromAll) return fromAll;
+    const fromAll = agreedRemain(parsed) || preferLongerMinute(parsed) || restoredMinute(parsed, parts, digits, listed);
+    if (fromAll) return settleRemaining(fromAll, parts, digits, listed);
     return null;
   }
-  if (parsed.length) return agreedRemain(parsed);
+  if (parsed.length) {
+    const agreed = agreedRemain(parsed) || preferLongerMinute(parsed) || restoredMinute(parsed, parts, digits, listed);
+    if (agreed) return settleRemaining(agreed, parts, digits, listed);
+    return null;
+  }
   const anchored = [];
   const seen = new Set();
   for (const text of [listed, ...(parts || []).map((part) => part?.text)]) {
@@ -198,12 +325,14 @@ export function chooseRemainingRead(parts, digits = "", listed = "") {
     seen.add(key);
     anchored.push(value);
   }
-  if (anchored.length === 1) return anchored[0];
+  if (anchored.length === 1) return settleRemaining(anchored[0], parts, digits, listed);
   if (anchored.length > 1) return null;
+  const markedDigits = minuteFromMarkedDigits(parts, digits, listed);
+  if (markedDigits) return settleRemaining(markedDigits, parts, digits, listed);
   const split = parseSplitDigits(listed, digits);
   const compact = String(digits || "").replace(/\D/g, "");
-  if (compact.length !== 4) return split;
-  return split || parseDigitRun(digits, witness.join(" "));
+  if (compact.length !== 4) return settleRemaining(split, parts, digits, listed);
+  return settleRemaining(split || parseDigitRun(digits, witness.join(" ")), parts, digits, listed);
 }
 
 // A meadow fallback can read an hour line after the pure-white mask has already
@@ -254,6 +383,19 @@ export function chooseGlyphMinute(text) {
   const minutes = Number(matched[1]);
   const seconds = Number(matched[2]);
   if (minutes > 59 || seconds > 59) return null;
+  return { hours: 0, minutes, seconds };
+}
+
+// 剩 or 下 can be read as a stray leading 1. The minute digits are the one or
+// two digits immediately before 分, and a two-digit minute is kept only when
+// those glyphs are the whole minute group.
+export function chooseGlyphLine(text) {
+  const source = remainSource(text);
+  const matched = source.match(/(\d{1,2})分(\d{2})秒/);
+  if (!matched) return null;
+  const minutes = Number(matched[1]);
+  const seconds = Number(matched[2]);
+  if (minutes < 10 || minutes > 59 || seconds > 59) return null;
   return { hours: 0, minutes, seconds };
 }
 

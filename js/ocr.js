@@ -1,5 +1,5 @@
 import Tesseract from "../vendor/tesseract/tesseract.esm.min.js";
-import { chooseGlyphMinute, chooseMeadowPair, choosePlaceName, chooseRemainingRead, kindScaleFactor, matchClock, readMushroomKind } from "./parse.js";
+import { chooseGlyphLine, chooseGlyphMinute, chooseMeadowPair, choosePlaceName, chooseRemainingRead, kindScaleFactor, matchClock, parseRemaining, readMushroomKind } from "./parse.js";
 
 const { createWorker } = Tesseract;
 
@@ -959,6 +959,20 @@ function sharpWhiteCountdown(native) {
   return pad(scaleCanvas(clipCountdown(masked), 3, false), 28);
 }
 
+// The strict white mask breaks a thin leading 1 into a gap, and the line reader
+// then stores 16 as 6. A slightly wider bright mask keeps that stroke. The
+// flowers stay out because this crop is only the countdown line.
+function brightCountdown(native) {
+  if (!native) return null;
+  const masked = recolor(copyCanvas(native), (red, green, blue) => {
+    const max = Math.max(red, green, blue);
+    const min = Math.min(red, green, blue);
+    return min >= 200 && max - min < 48;
+  });
+  if (inkCount(masked) < 40) return null;
+  return pad(scaleCanvas(masked, 4, false), 28);
+}
+
 function countdownBands(full) {
   const band = {
     x: COUNTDOWN_BAND.x,
@@ -970,12 +984,15 @@ function countdownBands(full) {
   const line = maskedCountdown(native);
   const soft = sharpCountdown(native);
   const sharp = sharpWhiteCountdown(native);
-  if (!line && !soft && !sharp) return [];
+  const bright = brightCountdown(native);
+  if (!line && !soft && !sharp && !bright) return [];
   return [{
-    half: line?.half || sharp || soft,
-    big: line?.big || sharp || soft,
+    native,
+    half: line?.half || sharp || soft || bright,
+    big: line?.big || sharp || soft || bright,
     sharp,
-    soft
+    soft,
+    bright
   }];
 }
 
@@ -996,8 +1013,15 @@ async function readCountdown(worker, images) {
     await take(images.sharp, "13", "剩下小時分秒0123456789", 300, false);
   }
   if (images.soft) await take(images.soft, "7", "剩下小時分秒0123456789", 300, false);
+  if (images.bright) {
+    await take(images.bright, "7", "剩下小時分秒0123456789", 220, false);
+    await take(images.bright, "13", "剩下小時分秒0123456789", 220, false);
+  }
   const digits = await readText(worker, images.big, "7", "0123456789", 300);
-  return chooseRemainingRead(parts, digits, listed);
+  const brightDigits = images.bright
+    ? await readText(worker, images.bright, "7", "0123456789", 220)
+    : "";
+  return chooseRemainingRead(parts, `${digits}\n${brightDigits}`, listed);
 }
 
 function pickClock(texts) {
@@ -1482,12 +1506,15 @@ function meadowGlyphCanvas(source, box, x0, x1) {
 // page modes agree, and 分 is taken from the tight stroke so a daisy cannot
 // turn 6 into 7 inside one long line.
 async function readMeadowGlyphs(worker, full, box) {
-  if (box.lineHeight >= 18) return null;
-  const doubled = scaleCanvas(full, 2, true);
+  // A line shorter than 18px is doubled so each glyph can be read alone.
+  // A taller line is already large enough, and doubling it only softens the
+  // thin leading 1 that the whole-line reader drops.
+  const factor = box.lineHeight < 18 ? 2 : 1;
+  const doubled = factor === 2 ? scaleCanvas(full, 2, true) : full;
   const scaled = {
     y0: Math.round(doubled.height * MEADOW_BAND.y),
-    lineHeight: Math.max(20, Math.round(doubled.height * MEADOW_BAND.h)),
-    cropWidth: box.cropWidth * 2
+    lineHeight: Math.max(factor === 2 ? 20 : 10, Math.round(doubled.height * MEADOW_BAND.h)),
+    cropWidth: box.cropWidth * factor
   };
   if (scaled.y0 + scaled.lineHeight > doubled.height) return null;
   const { width } = doubled;
@@ -1520,7 +1547,7 @@ async function readMeadowGlyphs(worker, full, box) {
     }
     if (x < scaled.cropWidth && column >= 2 && start < 0) start = x;
     if ((x === scaled.cropWidth || column < 2) && start >= 0) {
-      if (x - start >= 10) spans.push([start, x]);
+      if (x - start >= (factor === 2 ? 10 : 4)) spans.push([start, x]);
       start = -1;
     }
   }
@@ -1557,7 +1584,9 @@ async function readMeadowGlyphs(worker, full, box) {
   }
   notes.sort((left, right) => left.x - right.x);
   const joined = notes.map((note) => note.text).join("");
-  if (chooseGlyphMinute(joined)) return chooseGlyphMinute(joined);
+  if (box.lineHeight < 18 && chooseGlyphMinute(joined)) return chooseGlyphMinute(joined);
+  const lined = chooseGlyphLine(joined);
+  if (lined) return lined;
   const typical = digitWidths.length ? median(digitWidths) : 0;
   if (missed.length && typical) {
     await worker.reinitialize("eng");
@@ -1573,7 +1602,11 @@ async function readMeadowGlyphs(worker, full, box) {
     }
   }
   notes.sort((left, right) => left.x - right.x);
-  return chooseGlyphMinute(notes.map((note) => note.text).join(""));
+  const again = notes.map((note) => note.text).join("");
+  const linedAgain = chooseGlyphLine(again);
+  if (linedAgain) return linedAgain;
+  if (box.lineHeight < 18) return chooseGlyphMinute(again);
+  return null;
 }
 
 async function readMeadowCountdown(worker, full) {
@@ -1582,7 +1615,25 @@ async function readMeadowCountdown(worker, full) {
   const line = meadowLine(full, box);
   const text = await readText(worker, line, "7", "剩下小時分秒0123456789", 220);
   const alternate = await readText(worker, line, "13", "剩下小時分秒0123456789", 220);
-  return chooseMeadowPair(text, alternate) || await readMeadowGlyphs(worker, full, box);
+  const paired = chooseMeadowPair(text, alternate);
+  if (paired) return paired;
+  const digits = await readText(worker, line, "7", "0123456789", 220);
+  // Both modes can drop 剩 and 秒 and still name the same minute and second.
+  // Keep that pair only when the digit pass still has those digits in order,
+  // so a line that lost a leading 1 cannot become the countdown by agreement.
+  const left = parseRemaining(text);
+  const right = parseRemaining(alternate);
+  if (left && right && left.minutes === right.minutes && left.seconds === right.seconds && left.hours === right.hours) {
+    const compact = String(digits || "").replace(/\D/g, "");
+    const minuteDigits = String(left.minutes);
+    const secondDigits = String(left.seconds).padStart(2, "0");
+    const at = compact.indexOf(minuteDigits);
+    if (at >= 0 && compact.slice(at + minuteDigits.length).includes(secondDigits)) {
+      const confirmed = chooseRemainingRead([{ text }, { text: alternate }], digits, text);
+      if (confirmed) return confirmed;
+    }
+  }
+  return await readMeadowGlyphs(worker, full, box);
 }
 
 export async function recognizeScreenshot(source) {

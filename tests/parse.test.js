@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chooseGlyphMinute, chooseMeadowPair, chooseMeadowRead, choosePlaceName, cleanLocation, chooseRemainingRead, kindScaleFactor, matchClock, parseDigitRun, parseRemaining, parseScreenshotText, parseSplitDigits, readMushroomKind, readPlace } from "../js/parse.js";
+import { chooseGlyphLine, chooseGlyphMinute, chooseMeadowPair, chooseMeadowRead, choosePlaceName, cleanLocation, chooseRemainingRead, kindScaleFactor, matchClock, parseDigitRun, parseRemaining, parseScreenshotText, parseSplitDigits, readMushroomKind, readPlace } from "../js/parse.js";
 
 describe("destruction time", () => {
   it("reads the red remaining line and ignores the mushroom title", () => {
@@ -156,6 +156,45 @@ describe("destruction time", () => {
     assert.equal(chooseGlyphMinute("6分7"), null);
     assert.equal(chooseGlyphMinute("下7分47秒"), null);
     assert.equal(chooseGlyphMinute("647"), null);
+  });
+
+  it("keeps 16分17 when the line reader drops the leading 1", () => {
+    const sixteen = { hours: 0, minutes: 16, seconds: 17 };
+    assert.deepEqual(chooseRemainingRead([
+      { text: "1691756" },
+      { text: "RIF 16 9 17 6", open: true },
+      { text: "1631745" },
+      { text: "67174" },
+      { text: "下6分17秒" }
+    ], "1631745", "1631745"), sixteen);
+    assert.deepEqual(chooseRemainingRead([
+      { text: "下16分17秒" },
+      { text: "下6分17秒" }
+    ]), sixteen);
+    assert.deepEqual(chooseRemainingRead([
+      { text: "下6分17秒" },
+      { text: "下6分37秒" },
+      { text: "1631745" },
+      { text: "1691756" }
+    ], "1631745\n6917", "1631745"), sixteen);
+    assert.deepEqual(chooseRemainingRead([
+      { text: "6分47" }
+    ], "6474", "6分47"), { hours: 0, minutes: 6, seconds: 47 });
+    assert.deepEqual(chooseGlyphLine("116分17秒"), sixteen);
+    assert.deepEqual(chooseGlyphLine("16分17秒"), sixteen);
+    assert.equal(chooseGlyphLine("6分17秒"), null);
+    assert.equal(chooseGlyphLine("下8分43"), null);
+    assert.deepEqual(chooseRemainingRead([
+      { text: "下8分" },
+      { text: "下843" },
+      { text: "843" }
+    ], "555432\n843", "555432"), { hours: 0, minutes: 8, seconds: 43 });
+    assert.deepEqual(chooseRemainingRead([
+      { text: "下16分17" },
+      { text: "下1分17" },
+      { text: "下6分37" },
+      { text: "下16分37秒" }
+    ], "1691745\n6917", "1691745"), sixteen);
   });
 });
 

@@ -304,7 +304,9 @@ const MIN_SCORE = 0.55;
 const MIN_DIGIT_MARGIN = 0.03;
 const MIN_TOTAL = 0.5;
 
-export function readGlyphLine(image, templates) {
+// A known line can be passed as its only pattern, e.g. [..."剩下3分0秒"], to
+// cut real glyphs out of a screenshot whose text is already known.
+export function readGlyphLine(image, templates, patterns = PATTERNS) {
   const { width, height, ink } = image;
   const byLabel = new Map();
   for (const template of templates) {
@@ -313,7 +315,7 @@ export function readGlyphLine(image, templates) {
   }
   let best = null;
   for (const band of candidateBands(ink, width, height)) {
-    const read = readBand(ink, width, height, band, byLabel);
+    const read = readBand(ink, width, height, band, byLabel, patterns);
     if (read && (!best || read.total > best.total)) best = read;
   }
   if (!best) return null;
@@ -321,7 +323,7 @@ export function readGlyphLine(image, templates) {
   return result;
 }
 
-function readBand(ink, width, height, band, byLabel) {
+function readBand(ink, width, height, band, byLabel, patterns) {
   const lineHeight = band.y1 - band.y0;
   const atoms = findAtoms(ink, width, band.y0, band.y1, lineHeight);
   if (atoms.length < 4) return null;
@@ -349,6 +351,7 @@ function readBand(ink, width, height, band, byLabel) {
       const ranked = [...DIGITS].map((digit) => ({ digit, score: scores[digit] ?? -1 }))
         .sort((left, right) => right.score - left.score);
       result = {
+        box,
         scores,
         digit: ranked[0].digit,
         digitScore: ranked[0].score,
@@ -361,7 +364,7 @@ function readBand(ink, width, height, band, byLabel) {
 
   const maxSpan = 5;
   let best = null;
-  for (const pattern of PATTERNS) {
+  for (const pattern of patterns) {
     const steps = pattern.length;
     const table = Array.from({ length: steps + 1 }, () => new Array(atoms.length + 1).fill(null));
     for (let skip = 0; skip <= Math.min(2, atoms.length); skip += 1) {
@@ -374,7 +377,7 @@ function readBand(ink, width, height, band, byLabel) {
         if (!cell) continue;
         for (let end = at + 1; end <= Math.min(atoms.length, at + maxSpan); end += 1) {
           const spanWidth = atoms[end - 1].x1 - atoms[at].x0;
-          const widest = token === "D" ? lineHeight * 0.95 : lineHeight * 1.3;
+          const widest = token === "D" || DIGITS.includes(token) ? lineHeight * 0.95 : lineHeight * 1.3;
           if (spanWidth > widest) break;
           const scored = groupScores(at, end);
           if (!scored) continue;
@@ -427,7 +430,12 @@ function readBand(ink, width, height, band, byLabel) {
   // 秒 shows up.
   const confident = valid && best.total > MIN_TOTAL
     && weakest >= MIN_SCORE && thinnest >= MIN_DIGIT_MARGIN;
-  return { total: best.total, text, confident, value: valid ? value : null, weakest, thinnest };
+  const glyphs = picked.map((item) => ({
+    label: item.token === "D" ? item.scored.digit : item.token,
+    box: item.scored.box,
+    score: item.score
+  }));
+  return { total: best.total, text, confident, value: valid ? value : null, weakest, thinnest, glyphs };
 }
 
 // Ink right after 秒 is a flower only when a wide gap separates it from the line.
@@ -445,6 +453,9 @@ function trailingPenalty(atoms, end, lineHeight) {
 // A pale petal behind the digits reads as ink at a soft whiteness cut, while a
 // small anti-aliased line fades at a strict one, so several cuts are tried.
 const INK_LEVELS = [[110, 130], [180, 60], [200, 45], [215, 35]];
+// A cut that reads the whole line this well but differs, such as 11 against 15
+// on a 12 pixel line, means one of the reads is wrong.
+const SEEN_SCORE = 0.6;
 
 export function readCountdownGlyphs(data, width, height, templates) {
   let best = null;
@@ -452,10 +463,10 @@ export function readCountdownGlyphs(data, width, height, templates) {
   for (const [floor, span] of INK_LEVELS) {
     const ink = inkFromRgba(data, width, height, floor, span);
     const read = readGlyphLine({ width, height, ink }, templates);
-    if (!read?.confident) continue;
+    if (!read?.value || read.weakest < SEEN_SCORE) continue;
     const { hours, minutes, seconds } = read.value;
     agreed.add(`${hours}:${minutes}:${seconds}`);
-    if (!best || read.weakest > best.weakest) best = read;
+    if (read.confident && (!best || read.weakest > best.weakest)) best = read;
   }
   if (!best || agreed.size !== 1) return null;
   return best;

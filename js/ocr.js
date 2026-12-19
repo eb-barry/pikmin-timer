@@ -47,6 +47,14 @@ function cropBitmap(bitmap, band) {
 async function loadShot(source) {
   const bitmap = await createImageBitmap(source);
   const countdown = cropBitmap(bitmap, COUNTDOWN_STRIP);
+  // Time is cut from these original pixels. The reduced copy is only for the
+  // clock, the place name, and the mushroom kind.
+  const native = document.createElement("canvas");
+  native.width = bitmap.width;
+  native.height = bitmap.height;
+  const nativeContext = native.getContext("2d", { willReadFrequently: true });
+  nativeContext.imageSmoothingEnabled = false;
+  nativeContext.drawImage(bitmap, 0, 0);
   const maxEdge = 2400;
   const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
   const full = document.createElement("canvas");
@@ -54,7 +62,7 @@ async function loadShot(source) {
   full.height = Math.max(1, Math.round(bitmap.height * scale));
   full.getContext("2d").drawImage(bitmap, 0, 0, full.width, full.height);
   bitmap.close?.();
-  return { full, countdown };
+  return { full, native, countdown };
 }
 
 function crop(source, x, y, width, height, factor = 1) {
@@ -829,12 +837,19 @@ function clipCountdown(canvas) {
   return crop(canvas, 0, 0, Math.max(8, flowerAt), height, 1);
 }
 
+// A phone screenshot already gives the countdown strip more than this height.
+// Those lines stay at the cropped size. A shorter line still grows by whole pixels.
+const NATIVE_LINE_HEIGHT = 64;
+
 function growSharp(canvas) {
-  // The original line is already large on a phone screenshot. A short copy
-  // grows by whole pixels, without the gray edge a smooth enlargement adds.
   const target = 96;
-  const factor = canvas.height >= 64 ? 1 : Math.min(4, Math.ceil(target / Math.max(1, canvas.height)));
+  const factor = canvas.height >= NATIVE_LINE_HEIGHT ? 1 : Math.min(4, Math.ceil(target / Math.max(1, canvas.height)));
   return factor > 1 ? scaleCanvas(canvas, factor, false) : canvas;
+}
+
+function fitCountdown(canvas, factor) {
+  if (canvas.height >= NATIVE_LINE_HEIGHT) return canvas;
+  return scaleCanvas(canvas, factor, false);
 }
 
 function hardenCountdown(canvas) {
@@ -937,7 +952,12 @@ async function readNativeCountdown(worker, images) {
 function maskedCountdown(native) {
   const strict = recolor(copyCanvas(native), isWhiteInk);
   const masked = inkCount(strict) >= 40 ? strict : recolor(native, isCountdownInk);
-  const line = enlargeLine(clipCountdown(closeStrokes(masked)), (image) => image, false);
+  const clipped = clipCountdown(closeStrokes(masked));
+  if (clipped.height >= NATIVE_LINE_HEIGHT) {
+    const ready = pad(clipped, 28);
+    return inkCount(ready) >= 30 ? { half: ready, big: ready } : null;
+  }
+  const line = enlargeLine(clipped, (image) => image, false);
   return inkCount(line.big) >= 30 ? line : null;
 }
 
@@ -948,7 +968,7 @@ function maskedCountdown(native) {
 function sharpCountdown(native) {
   const masked = recolor(copyCanvas(native), isCountdownInk);
   if (inkCount(masked) < 40) return null;
-  return pad(scaleCanvas(clipCountdown(masked), 3, false), 28);
+  return pad(fitCountdown(clipCountdown(masked), 3), 28);
 }
 
 // The smoothed enlargement can drop 剩 at the start and 秒 at the end.
@@ -956,7 +976,7 @@ function sharpCountdown(native) {
 function sharpWhiteCountdown(native) {
   const masked = recolor(copyCanvas(native), isWhiteInk);
   if (inkCount(masked) < 40) return null;
-  return pad(scaleCanvas(clipCountdown(masked), 3, false), 28);
+  return pad(fitCountdown(clipCountdown(masked), 3), 28);
 }
 
 // The strict white mask breaks a thin leading 1 into a gap, and the line reader
@@ -970,7 +990,7 @@ function brightCountdown(native) {
     return min >= 200 && max - min < 48;
   });
   if (inkCount(masked) < 40) return null;
-  return pad(scaleCanvas(masked, 4, false), 28);
+  return pad(fitCountdown(masked, 4), 28);
 }
 
 function countdownBands(full) {
@@ -1472,8 +1492,8 @@ function meadowLine(full, box) {
     }
   }
   masked.getContext("2d").putImageData(image, 0, 0);
-  const factor = Math.max(3, Math.round(72 / box.lineHeight));
-  const enlarged = scaleCanvas(masked, factor, true);
+  const factor = box.lineHeight >= NATIVE_LINE_HEIGHT ? 1 : Math.max(3, Math.round(72 / box.lineHeight));
+  const enlarged = factor === 1 ? masked : scaleCanvas(masked, factor, true);
   const context = enlarged.getContext("2d", { willReadFrequently: true });
   const pixels = context.getImageData(0, 0, enlarged.width, enlarged.height);
   for (let index = 0; index < pixels.data.length; index += 4) {
@@ -1638,7 +1658,7 @@ async function readMeadowCountdown(worker, full) {
 
 export async function recognizeScreenshot(source) {
   const worker = await getWorker();
-  const { full, countdown } = await loadShot(source);
+  const { full, native, countdown } = await loadShot(source);
 
   // The phone clock is the leftmost status time. Its box stays left of the center pill,
   // which can show a second time. The box is a fraction of this screenshot.
@@ -1656,12 +1676,12 @@ export async function recognizeScreenshot(source) {
     console.warn(error);
   }
   if (!remaining) {
-    for (const remain of countdownBands(full)) {
+    for (const remain of countdownBands(native)) {
       remaining = await readCountdown(worker, remain);
       if (remaining) break;
     }
   }
-  if (!remaining) remaining = await readMeadowCountdown(worker, full);
+  if (!remaining) remaining = await readMeadowCountdown(worker, native);
 
   return {
     location,

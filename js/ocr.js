@@ -1,4 +1,6 @@
 import Tesseract from "../vendor/tesseract/tesseract.esm.min.js";
+import { loadTemplates, readCountdownGlyphs } from "./glyph-read.js";
+import { GLYPH_TEMPLATES } from "./glyph-templates.js";
 import { chooseGlyphLine, chooseGlyphMinute, chooseMeadowPair, choosePlaceName, chooseRemainingRead, kindScaleFactor, matchClock, parseRemaining, readMushroomKind } from "./parse.js";
 
 const { createWorker } = Tesseract;
@@ -42,6 +44,17 @@ function cropBitmap(bitmap, band) {
   context.imageSmoothingEnabled = false;
   context.drawImage(bitmap, x, y, width, height, 0, 0, width, height);
   return canvas;
+}
+
+let glyphTemplates = null;
+
+// The countdown is drawn in one font, so its glyphs are compared with stored
+// shapes first. A line that does not match them with confidence goes to the reader.
+function readGlyphCountdown(strip) {
+  glyphTemplates ||= loadTemplates(GLYPH_TEMPLATES);
+  const { width, height } = strip;
+  const data = strip.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+  return readCountdownGlyphs(data, width, height, glyphTemplates)?.value || null;
 }
 
 async function loadShot(source) {
@@ -1671,7 +1684,12 @@ export async function recognizeScreenshot(source) {
 
   let remaining = null;
   try {
-    remaining = await readNativeCountdown(worker, prepareNativeCountdown(countdown));
+    remaining = readGlyphCountdown(countdown);
+  } catch (error) {
+    console.warn(error);
+  }
+  try {
+    remaining ||= await readNativeCountdown(worker, prepareNativeCountdown(countdown));
   } catch (error) {
     console.warn(error);
   }

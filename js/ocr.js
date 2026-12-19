@@ -436,6 +436,19 @@ function readCapsule(band, relaxed) {
   return assembled;
 }
 
+function mainRows(rows, gap) {
+  const sorted = [...rows].sort((left, right) => left - right);
+  let best = null;
+  let start = 0;
+  for (let index = 1; index <= sorted.length; index += 1) {
+    if (index < sorted.length && sorted[index] - sorted[index - 1] <= gap) continue;
+    const count = index - start;
+    if (!best || count > best.count) best = { top: sorted[start], bottom: sorted[index - 1], count };
+    start = index;
+  }
+  return best;
+}
+
 function assembleCapsule(band, columns, smooth, at) {
   const context = band.getContext("2d", { willReadFrequently: true });
   const { width, height } = band;
@@ -458,6 +471,9 @@ function assembleCapsule(band, columns, smooth, at) {
     }
   });
   close(width - 1);
+  // A bright speck under the pill shares columns with a character. Only the
+  // rows joined to the character's main body count toward its height.
+  const rowGap = Math.max(4, Math.round(height * 0.12));
   let comps = runs.map(([from, to]) => {
     const rows = [];
     let ink = 0;
@@ -466,8 +482,7 @@ function assembleCapsule(band, columns, smooth, at) {
       ink += columns[x].length;
     }
     if (!rows.length) return null;
-    const top = Math.min(...rows);
-    const bottom = Math.max(...rows);
+    const { top, bottom } = mainRows(rows, rowGap);
     return {
       from,
       to,

@@ -14,6 +14,13 @@ assets/tessdata/chi_tra.traineddata.gz 與 assets/tessdata/eng.traineddata.gz �
 
 https://www.apache.org/licenses/LICENSE-2.0
 
+字型
+
+js/glyph-templates.js 是由下列字型畫出的 16×16 字形資料，只用來比對剩餘時間的字，不含字型檔本身。tools/glyphs/ 是產生這份資料的程式。
+
+Noto Sans TC、Source Sans 3、Inter：SIL Open Font License 1.1，https://openfontlicense.org
+Arimo、Droid Sans Fallback：Apache License 2.0
+
 未以 CC BY-ND 4.0 授權
 
 assets/sounds/、assets/icons/、assets/clock.png、assets/floors/、assets/work-cover.jpg 不在上述授權之內。

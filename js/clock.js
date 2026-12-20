@@ -3,6 +3,7 @@ export function clockButton({ id, size, empty = false }) {
     <img class="art" src="./assets/clock.png" alt="" draggable="false">
     <span class="face">
       <span class="face-hit">
+        <span class="fighters" data-part="fighters" lang="en" hidden></span>
         <span class="place"><span class="place-name" data-part="place"></span></span>
         <span class="digits" data-part="digits" lang="en">--:--:--</span>
         <span class="kind" data-part="kind"></span>

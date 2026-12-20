@@ -1,4 +1,5 @@
 import Tesseract from "../vendor/tesseract/tesseract.esm.min.js";
+import { countFighters } from "./fighters.js";
 import { loadTemplates, readCountdownGlyphs } from "./glyph-read.js";
 import { GLYPH_TEMPLATES } from "./glyph-templates.js";
 import { chooseGlyphLine, chooseGlyphMinute, chooseMeadowPair, choosePlaceName, chooseRemainingRead, kindScaleFactor, matchClock, parseRemaining, readMushroomKind } from "./parse.js";
@@ -1696,6 +1697,13 @@ export async function recognizeScreenshot(source) {
   const place = capsuleImage(full);
   const location = place ? await choosePlace(worker, place) : "";
   const kind = await readKind(worker, full);
+  let fighters = null;
+  try {
+    const { width, height } = full;
+    fighters = countFighters(full.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, width, height).data, width, height);
+  } catch (error) {
+    console.warn(error);
+  }
 
   let remaining = null;
   try {
@@ -1720,7 +1728,8 @@ export async function recognizeScreenshot(source) {
     location,
     remaining,
     clock,
-    kind
+    kind,
+    fighters
   };
 }
 

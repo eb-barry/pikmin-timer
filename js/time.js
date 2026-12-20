@@ -205,6 +205,13 @@ function fromUpload(draft) {
   return draft.clockReady !== true;
 }
 
+// Only a battle that is not full keeps a count. A full row and an unread row
+// both show nothing on the clock.
+export function fightersOf(source) {
+  const count = Number(source?.fighters);
+  return Number.isInteger(count) && count >= 1 && count <= 4 ? count : null;
+}
+
 export function nextTimers(existing, drafts, cooldownMs, now, idFor = () => "") {
   const timers = existing.map((timer) => ({ ...timer }));
   let dropped = 0;
@@ -220,6 +227,7 @@ export function nextTimers(existing, drafts, cooldownMs, now, idFor = () => "") 
           found.estimated = fromUpload(draft);
         }
         if (draft.kind) found.kind = String(draft.kind).trim();
+        found.fighters = fightersOf(draft);
         return;
       }
     }
@@ -231,6 +239,7 @@ export function nextTimers(existing, drafts, cooldownMs, now, idFor = () => "") 
       id: idFor(index),
       location,
       kind: String(draft.kind || "").trim(),
+      fighters: fightersOf(draft),
       respawnAt: instant,
       estimated: instant != null && fromUpload(draft),
       createdAt: now + index
@@ -256,4 +265,5 @@ export function applyReading(draft, reading, now) {
     draft.clockReady = true;
   }
   if (reading.kind) draft.kind = String(reading.kind).trim();
+  draft.fighters = fightersOf(reading);
 }

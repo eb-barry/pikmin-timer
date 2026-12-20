@@ -7,6 +7,7 @@ import { APP_VERSION } from "./version.js";
 import {
   ringableOrder,
   applyReading,
+  fightersOf,
   formatClock,
   formatCountdown,
   MAX_TIMERS,
@@ -384,6 +385,11 @@ function updateClock(element, timer, now, size) {
   place.classList.toggle("missing", !named);
   setText(place, named ? shownPlace(named, size) : "?");
   setText(kindEl, kind ? `（${kind}）` : "");
+  const fighters = fightersOf(timer);
+  const fightersEl = element.querySelector("[data-part=fighters]");
+  fightersEl.hidden = fighters == null;
+  setText(fightersEl, fighters == null ? "" : String(fighters));
+  const fightersLabel = fighters == null ? "" : `${fighters} 人參戰，未滿，`;
   const estimated = timed && timer.estimated === true;
   digitsEl.classList.toggle("is-estimated", estimated);
   endEl.classList.toggle("is-estimated", estimated);
@@ -394,7 +400,7 @@ function updateClock(element, timer, now, size) {
     endEl.classList.add("missing");
     setText(digitsEl, "?");
     setText(endEl, "?");
-    element.setAttribute("aria-label", `${named || "地點未辨識"}，${kind ? `${kind}，` : ""}倒數未辨識`);
+    element.setAttribute("aria-label", `${named || "地點未辨識"}，${fightersLabel}${kind ? `${kind}，` : ""}倒數未辨識`);
     return;
   }
   const remaining = timer.respawnAt - now;
@@ -408,7 +414,7 @@ function updateClock(element, timer, now, size) {
   const end = ringing ? "重生了" : formatClock(new Date(timer.respawnAt), { seconds: size === "lg" });
   setText(digitsEl, digits);
   setText(endEl, end);
-  const kindLabel = kind ? `${kind}，` : "";
+  const kindLabel = `${fightersLabel}${kind ? `${kind}，` : ""}`;
   const estimatedLabel = estimated ? "依上傳時間計算，" : "";
   element.setAttribute("aria-label", awaiting
     ? `${named || "地點未辨識"}，${kindLabel}${estimatedLabel}時間到，點擊刪除`

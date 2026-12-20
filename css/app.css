@@ -269,6 +269,25 @@ button, input {
   min-width: 0;
 }
 
+/* Fewer than five people are in this battle. */
+.fighters {
+  display: grid;
+  place-items: center;
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: 50%;
+  background: #e0312f;
+  color: #fff;
+  font-family: "DejaVu Sans", "Liberation Sans", "Noto Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+.fighters[hidden] {
+  display: none;
+}
+
 .digits,
 .end-pill {
   font-family: "DejaVu Sans", "Liberation Sans", "Noto Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
@@ -337,6 +356,7 @@ button, input {
   pointer-events: none;
 }
 
+.clock-lg .fighters,
 .clock-lg .place,
 .clock-lg .digits,
 .clock-lg .kind,
@@ -347,6 +367,11 @@ button, input {
   transform: translate(-50%, -50%);
   margin: 0;
   pointer-events: auto;
+}
+
+.clock-lg .fighters {
+  top: 32.5%;
+  font-size: clamp(17px, 4.6vw, 23px);
 }
 
 .clock-lg .place {
@@ -414,6 +439,7 @@ button, input {
   padding: 0;
   pointer-events: none;
 }
+.clock-sm .fighters,
 .clock-sm .place,
 .clock-sm .digits,
 .clock-sm .kind,
@@ -426,6 +452,7 @@ button, input {
   transform: translate(-50%, -50%);
   pointer-events: auto;
 }
+.clock-sm .fighters { top: 35%; font-size: 11px; }
 .clock-sm .place { top: 45%; font-size: clamp(12px, 3.2vw, 14px); }
 .clock-sm .digits { top: 57%; font-size: clamp(15px, 4vw, 16px); }
 .clock-sm .kind { top: 69%; width: 90%; font-size: 11px; text-align: center; }

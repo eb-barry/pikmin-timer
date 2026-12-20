@@ -1,5 +1,5 @@
 import { SOUNDS } from "./catalog.js";
-import { MAX_TIMERS, clampCooldown, clampDimIdle } from "./time.js";
+import { MAX_TIMERS, clampCooldown, clampDimIdle, fightersOf } from "./time.js";
 
 export const STORAGE_KEY = "pikmin-timer-v1";
 const SETTINGS_VERSION = 2;
@@ -41,6 +41,7 @@ export function loadState() {
         id: timer.id,
         location: timer.location.trim(),
         kind: typeof timer.kind === "string" ? timer.kind.trim() : "",
+        fighters: fightersOf(timer),
         respawnAt: timer.respawnAt == null ? null : Number(timer.respawnAt),
         estimated: timer.estimated === true,
         createdAt: Number(timer.createdAt) || (Number.isFinite(Number(timer.respawnAt)) ? Number(timer.respawnAt) : Date.now())
